@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -35,7 +36,7 @@ const (
 	maxOSResponseBytes = 4 << 20
 )
 
-var ErrSubtitleQuota = errors.New("opensubtitles: downloading quota reached")
+var ErrSubtitleQuota = errors.New("opensubtitles: download quota exhausted")
 
 type MovieMeta struct {
 	TmdbID int
@@ -54,7 +55,6 @@ func ParseMovieMeta(tmdb, imdb string) MovieMeta {
 	}
 	return m
 }
-
 func (m MovieMeta) key() string {
 	var parts []string
 	if m.TmdbID > 0 {
@@ -109,11 +109,9 @@ func OpenSubtitlesConfigFromEnv() (OpenSubtitlesConfig, bool) {
 }
 
 type openSubtitles struct {
-	cfg  OpenSubtitlesConfig
-	http *http.Client
-
-	dl sync.Mutex
-
+	cfg      OpenSubtitlesConfig
+	http     *http.Client
+	dl       sync.Mutex
 	mu       sync.Mutex
 	token    string
 	tokenAt  time.Time
@@ -123,7 +121,6 @@ type openSubtitles struct {
 	memOrder []int
 	picks    map[string]cachedPicks
 }
-
 type cachedPicks struct {
 	at    time.Time
 	picks []osPick
@@ -152,7 +149,6 @@ func (o *openSubtitles) base() string {
 	}
 	return defaultOSBase
 }
-
 func (o *openSubtitles) request(ctx context.Context, method, rawURL string, body any, withToken bool) (int, []byte, error) {
 	var rd io.Reader
 	if body != nil {
@@ -188,7 +184,6 @@ func (o *openSubtitles) request(ctx context.Context, method, rawURL string, body
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxOSResponseBytes))
 	return resp.StatusCode, data, err
 }
-
 func (o *openSubtitles) login(ctx context.Context, force bool) error {
 	if o.cfg.Username == "" || o.cfg.Password == "" {
 		return nil
@@ -199,8 +194,7 @@ func (o *openSubtitles) login(ctx context.Context, force bool) error {
 	if ok {
 		return nil
 	}
-	status, data, err := o.request(ctx, http.MethodPost, o.base()+"/login",
-		map[string]string{"username": o.cfg.Username, "password": o.cfg.Password}, false)
+	status, data, err := o.request(ctx, http.MethodPost, o.base()+"/login", map[string]string{"username": o.cfg.Username, "password": o.cfg.Password}, false)
 	if err != nil {
 		return err
 	}
@@ -212,7 +206,7 @@ func (o *openSubtitles) login(ctx context.Context, force bool) error {
 		BaseURL string `json:"base_url"`
 	}
 	if err := json.Unmarshal(data, &r); err != nil || r.Token == "" {
-		return fmt.Errorf("opensubtitles login: unexpected reply: %s", truncate(data))
+		return fmt.Errorf("opensubtitles login: unexpected response: %s", truncate(data))
 	}
 	o.mu.Lock()
 	o.token, o.tokenAt = r.Token, time.Now()
@@ -222,11 +216,10 @@ func (o *openSubtitles) login(ctx context.Context, force bool) error {
 	o.mu.Unlock()
 	return nil
 }
-
 func truncate(b []byte) string {
 	s := strings.TrimSpace(string(b))
 	if len(s) > 200 {
-		s = s[:200] + "…"
+		s = s[:200] + "..."
 	}
 	return s
 }
@@ -237,7 +230,6 @@ type osPick struct {
 	Release   string `json:"release"`
 	HashMatch bool   `json:"hash_match"`
 }
-
 type osAttrs struct {
 	Language          string  `json:"language"`
 	DownloadCount     int     `json:"download_count"`
@@ -252,8 +244,12 @@ type osAttrs struct {
 	Files             []struct {
 		FileID int `json:"file_id"`
 	} `json:"files"`
+	FeatureDetails struct {
+		Year        int    `json:"year"`
+		Title       string `json:"title"`
+		FeatureType string `json:"feature_type"`
+	} `json:"feature_details"`
 }
-
 type osSearchResponse struct {
 	Data []struct {
 		Attributes osAttrs `json:"attributes"`
@@ -267,7 +263,6 @@ func baseLang(l string) string {
 	}
 	return l
 }
-
 func scoreCandidate(a osAttrs) float64 {
 	s := math.Log10(1 + float64(max(a.DownloadCount, 0)))
 	if a.MovieHashMatch {
@@ -288,7 +283,6 @@ func scoreCandidate(a osAttrs) float64 {
 	s += math.Min(math.Max(a.Ratings, 0), 10) / 10
 	return s
 }
-
 func pickBest(resp osSearchResponse, langs []string) []osPick {
 	var out []osPick
 	for _, want := range langs {
@@ -310,66 +304,184 @@ func pickBest(resp osSearchResponse, langs []string) []osPick {
 	return out
 }
 
-func (o *openSubtitles) searchOnce(ctx context.Context, meta MovieMeta, hash string, langs []string, strict bool) (osSearchResponse, int, error) {
-	q := url.Values{}
-	q.Set("languages", strings.Join(langs, ","))
-	q.Set("type", "movie")
-	if meta.TmdbID > 0 {
-		q.Set("tmdb_id", strconv.Itoa(meta.TmdbID))
-	}
-	if meta.ImdbID != "" {
-		q.Set("imdb_id", meta.ImdbID)
-	}
-	if hash != "" {
-		q.Set("moviehash", hash)
-	}
-	if strict {
-		q.Set("ai_translated", "exclude")
-		q.Set("machine_translated", "exclude")
-		q.Set("foreign_parts_only", "exclude")
-		q.Set("order_by", "download_count")
-		q.Set("order_direction", "desc")
-	}
-	status, data, err := o.request(ctx, http.MethodGet, o.base()+"/subtitles?"+q.Encode(), nil, false)
-	var resp osSearchResponse
-	if err != nil {
-		return resp, 0, err
-	}
-	if status != http.StatusOK {
-		return resp, status, fmt.Errorf("opensubtitles search: HTTP %d: %s", status, truncate(data))
-	}
-	return resp, status, json.Unmarshal(data, &resp)
+type searchSpec struct {
+	Meta  MovieMeta
+	Hash  string
+	Title string
+	Year  int
 }
 
-func (o *openSubtitles) find(ctx context.Context, meta MovieMeta, hash string, langs []string) ([]osPick, error) {
-	if len(langs) == 0 || (meta.key() == "" && hash == "") {
+func (sp searchSpec) key() string {
+	return fmt.Sprintf("%s|%s|%s|%d", sp.Meta.key(), sp.Hash, sp.Title, sp.Year)
+}
+func (sp searchSpec) empty() bool {
+	return sp.Meta.key() == "" && sp.Hash == "" && sp.Title == ""
+}
+func (o *openSubtitles) search(ctx context.Context, by string, q url.Values) (osSearchResponse, error) {
+	q.Set("type", "movie")
+	var resp osSearchResponse
+	for _, strict := range []bool{true, false} {
+		qq := url.Values{}
+		for k, v := range q {
+			qq[k] = v
+		}
+		if strict {
+			qq.Set("ai_translated", "exclude")
+			qq.Set("machine_translated", "exclude")
+			qq.Set("foreign_parts_only", "exclude")
+			qq.Set("order_by", "download_count")
+			qq.Set("order_direction", "desc")
+		}
+		status, data, err := o.request(ctx, http.MethodGet, o.base()+"/subtitles?"+qq.Encode(), nil, false)
+	if err != nil {
+			return resp, err
+		}
+		if status == http.StatusBadRequest || status == http.StatusUnprocessableEntity {
+			slog.Warn("opensubtitles: request rejected", "by", by, "status", status, "strict", strict, "body", truncate(data))
+			if strict {
+				continue
+			}
+	}
+	if status != http.StatusOK {
+			return resp, fmt.Errorf("opensubtitles search (%s): HTTP %d: %s", by, status, truncate(data))
+	}
+		resp = osSearchResponse{}
+		if err := json.Unmarshal(data, &resp); err != nil {
+			return resp, fmt.Errorf("opensubtitles search (%s): unreadable response: %w", by, err)
+		}
+		langs := map[string]int{}
+		for _, d := range resp.Data {
+			langs[strings.ToLower(d.Attributes.Language)]++
+		}
+		slog.Info("opensubtitles: search", "by", by, "query", qq.Encode(), "results", len(resp.Data), "languages", langs)
+		if strict && len(resp.Data) == 0 {
+			continue
+		}
+		return resp, nil
+	}
+	return resp, nil
+}
+func (o *openSubtitles) find(ctx context.Context, spec searchSpec, langs []string) ([]osPick, error) {
+	if len(langs) == 0 || spec.empty() {
 		return nil, nil
 	}
-	key := meta.key() + "|" + hash + "|" + strings.Join(langs, ",")
-
+	key := spec.key() + "|" + strings.Join(langs, ",")
 	o.mu.Lock()
 	c, ok := o.picks[key]
 	o.mu.Unlock()
 	if ok && time.Since(c.at) < osSearchTTL {
 		return c.picks, nil
 	}
-
-	resp, status, err := o.searchOnce(ctx, meta, hash, langs, true)
-	if err != nil && (status == http.StatusBadRequest || status == http.StatusUnprocessableEntity) {
-		resp, status, err = o.searchOnce(ctx, meta, hash, langs, false)
+	base := func() url.Values {
+		q := url.Values{}
+		q.Set("languages", strings.Join(langs, ","))
+		return q
 	}
+	var merged osSearchResponse
+	var firstErr error
+	add := func(by string, q url.Values, hashSearch bool, year int) {
+		resp, err := o.search(ctx, by, q)
 	if err != nil {
+			slog.Warn("opensubtitles: search failed", "by", by, "error", err)
+			if firstErr == nil {
+				firstErr = err
+			}
+			return
+		}
+		for _, d := range resp.Data {
+			if hashSearch {
+				d.Attributes.MovieHashMatch = true
+			}
+			if year > 0 {
+				if y := d.Attributes.FeatureDetails.Year; y != year {
+					continue
+				}
+			}
+			merged.Data = append(merged.Data, d)
+		}
+	}
+	if spec.Meta.key() != "" {
+		q := base()
+		if spec.Meta.TmdbID > 0 {
+			q.Set("tmdb_id", strconv.Itoa(spec.Meta.TmdbID))
+		}
+		if spec.Meta.ImdbID != "" {
+			q.Set("imdb_id", spec.Meta.ImdbID)
+		}
+		add("ids", q, false, 0)
+	}
+	if spec.Hash != "" {
+		q := base()
+		q.Set("moviehash", spec.Hash)
+		add("hash", q, true, 0)
+	}
+	picks := pickBest(merged, langs)
+	if len(picks) < len(langs) && spec.Meta.key() == "" && spec.Title != "" {
+		q := base()
+		q.Set("query", spec.Title)
+		if spec.Year > 0 {
+			q.Set("year", strconv.Itoa(spec.Year))
+		}
+		add("title", q, false, spec.Year)
+		picks = pickBest(merged, langs)
+	}
+	if len(picks) == 0 {
+		if firstErr != nil {
 		if p, ok := o.loadPicks(key, 0); ok {
 			return p, nil
 		}
-		return nil, err
+			return nil, firstErr
+		}
+		slog.Info("opensubtitles: no usable subtitle", "languages", langs, "candidates", len(merged.Data))
+		return nil, nil
 	}
-	picks := pickBest(resp, langs)
+	slog.Info("opensubtitles: picks", "languages", langs, "picks", picks)
 	o.mu.Lock()
 	o.picks[key] = cachedPicks{at: time.Now(), picks: picks}
 	o.mu.Unlock()
 	o.savePicks(key, picks)
 	return picks, nil
+}
+
+var (
+	reYear    = regexp.MustCompile(`^\(?((?:19|20)[0-9]{2})\)?$`)
+	reQuality = regexp.MustCompile(`(?i)^(?:480p|576p|720p|1080p|1440p|2160p|4k|uhd|bluray|blu-ray|bdrip|brrip|webrip|web-dl|webdl|web|hdrip|dvdrip|hdtv|remux|x264|x265|h264|h265|hevc|hdr|hdr10|dv|10bit|av1)$`)
+	reBrack   = regexp.MustCompile(`\[[^\]]*\]`)
+	reNonWord = regexp.MustCompile(`[^\p{L}\p{N}']+`)
+)
+
+func guessTitle(name string) (title string, year int) {
+	base := path.Base(strings.ReplaceAll(name, "\\", "/"))
+	switch strings.ToLower(path.Ext(base)) {
+	case ".mkv", ".mp4", ".avi", ".mov", ".m4v", ".wmv", ".webm", ".ts":
+		base = strings.TrimSuffix(base, path.Ext(base))
+	}
+	base = reBrack.ReplaceAllString(base, " ")
+	base = strings.NewReplacer(".", " ", "_", " ").Replace(base)
+	toks := strings.Fields(base)
+	for i, t := range toks {
+		if reQuality.MatchString(strings.Trim(t, "()-")) {
+			toks = toks[:i]
+			break
+		}
+	}
+	yearAt := -1
+	for i := len(toks) - 1; i > 0; i-- {
+		if m := reYear.FindStringSubmatch(toks[i]); m != nil {
+			year, _ = strconv.Atoi(m[1])
+			yearAt = i
+			break
+		}
+	}
+	if yearAt > 0 {
+		toks = toks[:yearAt]
+	}
+	words := reNonWord.Split(strings.ToLower(strings.Join(toks, " ")), -1)
+	title = strings.TrimSpace(strings.Join(words, " "))
+	if len(title) < 2 {
+		return "", 0
+	}
+	return title, year
 }
 
 type queryTime struct {
@@ -381,7 +493,6 @@ func (o *openSubtitles) path(kind, key string) string {
 	h := sha1.Sum([]byte(key))
 	return filepath.Join(o.cfg.CacheDir, kind+"_"+hex.EncodeToString(h[:10]))
 }
-
 func writeAtomic(path string, data []byte) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
@@ -392,17 +503,15 @@ func writeAtomic(path string, data []byte) error {
 	}
 	return os.Rename(tmp, path)
 }
-
 func (o *openSubtitles) savePicks(key string, picks []osPick) {
 	if o.cfg.CacheDir == "" {
 		return
 	}
 	b, _ := json.Marshal(queryTime{At: time.Now(), Picks: picks})
 	if err := writeAtomic(o.path("pick", key), b); err != nil {
-		slog.Warn("opensubtitles: unavailable disk cache", "error", err)
+		slog.Warn("opensubtitles: disk cache unavailable", "error", err)
 	}
 }
-
 func (o *openSubtitles) loadPicks(key string, maxAge time.Duration) ([]osPick, bool) {
 	if o.cfg.CacheDir == "" {
 		return nil, false
@@ -417,7 +526,6 @@ func (o *openSubtitles) loadPicks(key string, maxAge time.Duration) ([]osPick, b
 	}
 	return q.Picks, true
 }
-
 func (o *openSubtitles) cachedFile(id int) ([]byte, bool) {
 	o.mu.Lock()
 	b, ok := o.mem[id]
@@ -433,7 +541,6 @@ func (o *openSubtitles) cachedFile(id int) ([]byte, bool) {
 	}
 	return nil, false
 }
-
 func (o *openSubtitles) remember(id int, b []byte) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
@@ -446,29 +553,24 @@ func (o *openSubtitles) remember(id int, b []byte) {
 	}
 	o.mem[id] = b
 }
-
 func (o *openSubtitles) fetch(ctx context.Context, fileID int) ([]byte, error) {
 	if b, ok := o.cachedFile(fileID); ok {
 		return b, nil
 	}
-
 	o.dl.Lock()
 	defer o.dl.Unlock()
 	if b, ok := o.cachedFile(fileID); ok {
 		return b, nil
 	}
-
 	o.mu.Lock()
 	until := o.blocked
 	o.mu.Unlock()
 	if time.Now().Before(until) {
-		return nil, fmt.Errorf("%w (resumption at %s)", ErrSubtitleQuota, until.Format(time.RFC3339))
+		return nil, fmt.Errorf("%w (resumes at %s)", ErrSubtitleQuota, until.Format(time.RFC3339))
 	}
-
 	if err := o.login(ctx, false); err != nil {
-		slog.Warn("opensubtitles: connection failed, downloading without account", "error", err)
+		slog.Warn("opensubtitles: login failed, downloading without an account", "error", err)
 	}
-
 	var status int
 	var data []byte
 	var err error
@@ -482,7 +584,6 @@ func (o *openSubtitles) fetch(ctx context.Context, fileID int) ([]byte, error) {
 		}
 		break
 	}
-
 	var r struct {
 		Link      string `json:"link"`
 		Remaining int    `json:"remaining"`
@@ -490,7 +591,6 @@ func (o *openSubtitles) fetch(ctx context.Context, fileID int) ([]byte, error) {
 		Message   string `json:"message"`
 	}
 	_ = json.Unmarshal(data, &r)
-
 	switch {
 	case status == http.StatusOK && r.Link != "":
 	case status == http.StatusNotAcceptable || (status == http.StatusTooManyRequests && r.Remaining <= 0 && r.ResetUTC != ""):
@@ -501,15 +601,14 @@ func (o *openSubtitles) fetch(ctx context.Context, fileID int) ([]byte, error) {
 		o.mu.Lock()
 		o.blocked = until
 		o.mu.Unlock()
-		slog.Warn("opensubtitles: downloading quota reached", "reset", until, "message", r.Message)
-		return nil, fmt.Errorf("%w (reprise à %s)", ErrSubtitleQuota, until.Format(time.RFC3339))
+		slog.Warn("opensubtitles: download quota exhausted", "reset", until, "message", r.Message)
+		return nil, fmt.Errorf("%w (resumes at %s)", ErrSubtitleQuota, until.Format(time.RFC3339))
 	default:
 		return nil, fmt.Errorf("opensubtitles download: HTTP %d: %s", status, truncate(data))
 	}
 	if r.Remaining >= 0 && r.Remaining < 10 {
-		slog.Warn("opensubtitles: soon out of downloads", "remaining", r.Remaining, "reset", r.ResetUTC)
+		slog.Warn("opensubtitles: download quota almost exhausted", "remaining", r.Remaining, "reset", r.ResetUTC)
 	}
-
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, r.Link, nil)
 	if err != nil {
 		return nil, err
@@ -521,29 +620,27 @@ func (o *openSubtitles) fetch(ctx context.Context, fileID int) ([]byte, error) {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("opensubtitles: downloading of the file: HTTP %d", resp.StatusCode)
+		return nil, fmt.Errorf("opensubtitles: file download: HTTP %d", resp.StatusCode)
 	}
 	b, err := io.ReadAll(io.LimitReader(resp.Body, maxSidecarSize+1))
 	if err != nil {
 		return nil, err
 	}
 	if len(b) > maxSidecarSize || len(b) == 0 {
-		return nil, fmt.Errorf("opensubtitles: unsuable subtitle file (%d bytes)", len(b))
+		return nil, fmt.Errorf("opensubtitles: unusable subtitle file (%d bytes)", len(b))
 	}
-
 	o.remember(fileID, b)
 	if o.cfg.CacheDir != "" {
 		if err := writeAtomic(o.path("sub", strconv.Itoa(fileID)), b); err != nil {
-			slog.Warn("opensubtitles: cache disque indisponible", "error", err)
+			slog.Warn("opensubtitles: disk cache unavailable", "error", err)
 		}
 	}
 	return b, nil
 }
-
 func opensubtitlesHash(r io.ReadSeeker, size int64) (string, error) {
 	const chunk = 64 * 1024
 	if size < 2*chunk {
-		return "", errors.New("file too small for the hash")
+		return "", errors.New("file too small to hash")
 	}
 	hash := uint64(size)
 	buf := make([]byte, chunk)
@@ -560,7 +657,6 @@ func opensubtitlesHash(r io.ReadSeeker, size int64) (string, error) {
 	}
 	return fmt.Sprintf("%016x", hash), nil
 }
-
 func missingLanguages(want []string, probe *ProbeResult, torrentSubs []sidecarFile) []string {
 	have := map[string]bool{}
 	for _, si := range probe.Subs {
@@ -582,7 +678,6 @@ func missingLanguages(want []string, probe *ProbeResult, torrentSubs []sidecarFi
 	sort.Strings(missing)
 	return missing
 }
-
 func (s *StreamService) openSubtitleTracks(ctx context.Context, link string, probe *ProbeResult, torrentSubs []sidecarFile, meta MovieMeta) []sidecarFile {
 	o := s.opensubs
 	if o == nil {
@@ -592,25 +687,25 @@ func (s *StreamService) openSubtitleTracks(ctx context.Context, link string, pro
 	if len(missing) == 0 {
 		return nil
 	}
-
 	ctx, cancel := context.WithTimeout(ctx, osLookupBudget)
 	defer cancel()
-
-	hash := ""
+	spec := searchSpec{Meta: meta}
+	if file, err := s.getFile(link); err == nil {
+		spec.Title, spec.Year = guessTitle(file.DisplayPath())
+	}
 	hctx, hcancel := context.WithTimeout(ctx, osHashBudget)
 	if h, err := s.movieHash(hctx, link); err == nil {
-		hash = h
+		spec.Hash = h
 	} else {
-		slog.Debug("opensubtitles: hash unavailable", "error", err)
+		slog.Info("opensubtitles: hash unavailable", "error", err)
 	}
 	hcancel()
-
-	picks, err := o.find(ctx, meta, hash, missing)
+	slog.Info("opensubtitles: searching missing languages", "languages", missing, "tmdb", meta.TmdbID, "imdb", meta.ImdbID, "hash", spec.Hash, "title", spec.Title, "year", spec.Year)
+	picks, err := o.find(ctx, spec, missing)
 	if err != nil {
-		slog.Warn("opensubtitles: impossible search", "error", err)
+		slog.Warn("opensubtitles: lookup failed", "error", err)
 		return nil
 	}
-
 	var out []sidecarFile
 	for _, p := range picks {
 		p := p
