@@ -9,6 +9,7 @@ node_modules/
 jackett/DataProtection
 jackett/log*.txt
 *.bak
+updater.txt.*
 
 # OpenSubtitles
 cache/

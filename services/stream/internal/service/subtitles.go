@@ -41,6 +41,7 @@ type sidecarFile struct {
 	Name string
 	Size int64
 	Open func() (io.ReadSeekCloser, error)
+
 	Fetch func(ctx context.Context) ([]byte, error)
 	Label string
 	Lang  string
@@ -89,10 +90,10 @@ func newSubtitles(s *StreamService, pl *Playlist, sidecars []sidecarFile) *subti
 			name = lname
 		}
 		if name == "" {
-			name = fmt.Sprintf("Sous-titres %d", len(st.tracks)+1)
+			name = fmt.Sprintf("Subtitles %d", len(st.tracks)+1)
 		}
 		if si.Forced && !strings.Contains(strings.ToLower(name), "forc") {
-			name += " (forcés)"
+			name += " (forced)"
 		}
 		st.tracks = append(st.tracks, &subTrack{
 			Name: name, Lang: langTag(si.Language, iso), Forced: si.Forced, stream: si.Index,
@@ -216,6 +217,7 @@ func (st *subtitles) segment(ctx context.Context, id, k int) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
+
 		var in []cue
 		for _, c := range all {
 			if c.end > ws && c.start < we {
@@ -345,8 +347,98 @@ func (st *subtitles) loadSidecar(ctx context.Context, tr *subTrack) ([]cue, erro
 		}
 		cues = parseVTT(out)
 	}
+	if tr.sidecar.external() {
+		cues = st.alignToReference(ctx, tr, cues)
+	}
 	tr.cues, tr.loaded = cues, true
 	return cues, nil
+}
+
+func (st *subtitles) referenceTrack() *subTrack {
+	var best *subTrack
+	bestScore := -1
+	for _, t := range st.tracks {
+		if t.sidecar != nil && t.sidecar.external() || t.Forced {
+			continue
+		}
+		name := strings.ToLower(t.Name)
+		if strings.Contains(name, "forc") {
+			continue
+		}
+		score := 0
+		if t.Lang == "en" {
+			score += 2
+		}
+		if t.sidecar != nil {
+			score++
+		}
+		if !strings.Contains(name, "sdh") && !strings.Contains(name, "hearing") {
+			score++
+		}
+		if score > bestScore {
+			best, bestScore = t, score
+		}
+	}
+	return best
+}
+
+func (st *subtitles) referenceWindows(ctx context.Context, ref *subTrack) [][]float64 {
+	n := st.windows()
+	var indexes []int
+	if n <= 4 {
+		for k := 0; k < n; k++ {
+			indexes = append(indexes, k)
+		}
+	} else {
+		seen := map[int]bool{}
+		for _, f := range []float64{0.12, 0.3, 0.5, 0.7, 0.88} {
+			k := min(max(int(f*float64(n)), 0), n-1)
+			if !seen[k] {
+				seen[k] = true
+				indexes = append(indexes, k)
+			}
+		}
+	}
+
+	var windows [][]float64
+	for _, k := range indexes {
+		if ctx.Err() != nil || len(windows) >= 3 {
+			break
+		}
+		data, err := st.segment(ctx, ref.ID, k)
+		if err != nil {
+			continue
+		}
+		ws, we := float64(k)*subWindow, float64(k+1)*subWindow
+		var starts []float64
+		for _, c := range parseVTT(data) {
+			if c.start >= ws && c.start < we {
+				starts = append(starts, c.start)
+			}
+		}
+		if len(starts) >= 6 || n <= 4 && len(starts) > 0 {
+			windows = append(windows, starts)
+		}
+	}
+	return windows
+}
+
+func (st *subtitles) alignToReference(ctx context.Context, tr *subTrack, cues []cue) []cue {
+	ref := st.referenceTrack()
+	if ref == nil {
+		return cues
+	}
+	windows := st.referenceWindows(ctx, ref)
+	if len(windows) == 0 {
+		return cues
+	}
+	model, ok := estimateSync(windows, cues)
+	slog.Info("subtitle sync", "track", tr.Name, "reference", ref.Name, "ok", ok,
+		"ratio", model.ratio, "offset", model.offset, "matched", model.matched, "total", model.total)
+	if !ok || model.identity() {
+		return cues
+	}
+	return model.apply(cues)
 }
 
 func readLimited(ctx context.Context, sc *sidecarFile) ([]byte, error) {
@@ -359,7 +451,7 @@ func readLimited(ctx context.Context, sc *sidecarFile) ([]byte, error) {
 		if sc.Fetch != nil {
 			data, err := sc.Fetch(ctx)
 			if err == nil && len(data) > maxSidecarSize {
-				err = fmt.Errorf("fichier de sous-titres trop gros (%s)", sc.Name)
+				err = fmt.Errorf("subtitle file too large (%s)", sc.Name)
 			}
 			ch <- result{data, err}
 			return
@@ -372,7 +464,7 @@ func readLimited(ctx context.Context, sc *sidecarFile) ([]byte, error) {
 		defer r.Close()
 		data, err := io.ReadAll(io.LimitReader(r, maxSidecarSize+1))
 		if err == nil && len(data) > maxSidecarSize {
-			err = fmt.Errorf("fichier de sous-titres trop gros (%s)", sc.Name)
+			err = fmt.Errorf("subtitle file too large (%s)", sc.Name)
 		}
 		ch <- result{data, err}
 	}()
