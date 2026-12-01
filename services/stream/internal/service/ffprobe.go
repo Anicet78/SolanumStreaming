@@ -23,6 +23,7 @@ type VideoInfo struct {
 	Width, Height int
 	PixFmt        string // yuv420p10le = 10 bits
 	ColorTransfer string // smpte2084 = HDR10, arib-std-b67 = HLG
+	FPS           float64
 }
 
 type AudioInfo struct {
@@ -93,6 +94,8 @@ type ffprobeOut struct {
 		PixFmt        string            `json:"pix_fmt"`
 		ColorTransfer string            `json:"color_transfer"`
 		Channels      int               `json:"channels"`
+		AvgFrameRate  string            `json:"avg_frame_rate"`
+		RFrameRate    string            `json:"r_frame_rate"`
 		Tags          map[string]string `json:"tags"`
 		Disposition   map[string]int    `json:"disposition"`
 	} `json:"streams"`
@@ -131,7 +134,14 @@ func (s *StreamService) probe(ctx context.Context, link string) (*ProbeResult, e
 		switch st.CodecType {
 		case "video":
 			if res.Video == nil {
-				res.Video = &VideoInfo{st.CodecName, st.Width, st.Height, st.PixFmt, st.ColorTransfer}
+				fps := parseFrameRate(st.AvgFrameRate)
+				if fps <= 0 {
+					fps = parseFrameRate(st.RFrameRate)
+				}
+				res.Video = &VideoInfo{
+					Codec: st.CodecName, Width: st.Width, Height: st.Height,
+					PixFmt: st.PixFmt, ColorTransfer: st.ColorTransfer, FPS: fps,
+				}
 			}
 		case "audio":
 			res.Audio = append(res.Audio, AudioInfo{
@@ -152,4 +162,18 @@ func (s *StreamService) probe(ctx context.Context, link string) (*ProbeResult, e
 		return nil, domain.ErrNoVideo
 	}
 	return res, nil
+}
+
+func parseFrameRate(s string) float64 {
+	num, den, ok := strings.Cut(s, "/")
+	if !ok {
+		f, _ := strconv.ParseFloat(s, 64)
+		return f
+	}
+	n, err1 := strconv.ParseFloat(num, 64)
+	d, err2 := strconv.ParseFloat(den, 64)
+	if err1 != nil || err2 != nil || d == 0 {
+		return 0
+	}
+	return n / d
 }

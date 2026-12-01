@@ -130,14 +130,8 @@ func newOpenSubtitles(cfg OpenSubtitlesConfig) *openSubtitles {
 	if cfg.UserAgent == "" {
 		cfg.UserAgent = "SolanumStreaming v1.0"
 	}
-	return &openSubtitles{
-		cfg:   cfg,
-		http:  &http.Client{Timeout: 20 * time.Second},
-		mem:   map[int][]byte{},
-		picks: map[string]cachedPicks{},
-	}
+	return &openSubtitles{cfg: cfg, http: &http.Client{Timeout: 20 * time.Second}, mem: map[int][]byte{}, picks: map[string]cachedPicks{}}
 }
-
 func (o *openSubtitles) base() string {
 	o.mu.Lock()
 	defer o.mu.Unlock()
@@ -241,8 +235,10 @@ type osAttrs struct {
 	MovieHashMatch    bool    `json:"moviehash_match"`
 	Ratings           float64 `json:"ratings"`
 	Release           string  `json:"release"`
+	FPS               float64 `json:"fps"`
 	Files             []struct {
-		FileID int `json:"file_id"`
+		FileID   int    `json:"file_id"`
+		FileName string `json:"file_name"`
 	} `json:"files"`
 	FeatureDetails struct {
 		Year        int    `json:"year"`
@@ -263,13 +259,20 @@ func baseLang(l string) string {
 	}
 	return l
 }
-func scoreCandidate(a osAttrs) float64 {
-	s := math.Log10(1 + float64(max(a.DownloadCount, 0)))
+
+type matchHint struct {
+	release    releaseInfo
+	hasRelease bool
+	fps        float64
+}
+
+func scoreCandidate(a osAttrs, hint matchHint) float64 {
+	s := 0.5 * math.Log10(1+float64(max(a.DownloadCount, 0)))
 	if a.MovieHashMatch {
 		s += 100
 	}
 	if a.FromTrusted {
-		s += 3
+		s += 2
 	}
 	if !a.HearingImpaired {
 		s += 2
@@ -281,9 +284,27 @@ func scoreCandidate(a osAttrs) float64 {
 		s -= 20
 	}
 	s += math.Min(math.Max(a.Ratings, 0), 10) / 10
+	if hint.hasRelease {
+		best := releaseSimilarity(hint.release, parseRelease(a.Release))
+		for _, f := range a.Files {
+			if sim := releaseSimilarity(hint.release, parseRelease(f.FileName)); sim > best {
+				best = sim
+			}
+		}
+		s += 10 * best
+	}
+	if hint.fps > 0 && a.FPS > 0 {
+		switch d := math.Abs(hint.fps - a.FPS); {
+		case d <= 0.02:
+			s += 4
+		case d >= 0.3:
+			s -= 6
+		}
+	}
 	return s
 }
-func pickBest(resp osSearchResponse, langs []string) []osPick {
+
+func pickBest(resp osSearchResponse, langs []string, hint matchHint) []osPick {
 	var out []osPick
 	for _, want := range langs {
 		bestScore, best := math.Inf(-1), osPick{}
@@ -292,7 +313,7 @@ func pickBest(resp osSearchResponse, langs []string) []osPick {
 			if baseLang(a.Language) != want || len(a.Files) != 1 || a.Files[0].FileID <= 0 {
 				continue
 			}
-			if s := scoreCandidate(a); s > bestScore {
+			if s := scoreCandidate(a, hint); s > bestScore {
 				bestScore = s
 				best = osPick{FileID: a.Files[0].FileID, Lang: want, Release: a.Release, HashMatch: a.MovieHashMatch}
 			}
@@ -305,18 +326,24 @@ func pickBest(resp osSearchResponse, langs []string) []osPick {
 }
 
 type searchSpec struct {
-	Meta  MovieMeta
-	Hash  string
-	Title string
-	Year  int
+	Meta    MovieMeta
+	Hash    string
+	Title   string
+	Year    int
+	Release string
+	FPS     float64
 }
 
 func (sp searchSpec) key() string {
-	return fmt.Sprintf("%s|%s|%s|%d", sp.Meta.key(), sp.Hash, sp.Title, sp.Year)
+	return fmt.Sprintf("%s|%s|%s|%d|%s", sp.Meta.key(), sp.Hash, sp.Title, sp.Year, sp.Release)
 }
-func (sp searchSpec) empty() bool {
-	return sp.Meta.key() == "" && sp.Hash == "" && sp.Title == ""
+
+func (sp searchSpec) empty() bool { return sp.Meta.key() == "" && sp.Hash == "" && sp.Title == "" }
+
+func (sp searchSpec) hint() matchHint {
+	return matchHint{release: parseRelease(sp.Release), hasRelease: sp.Release != "", fps: sp.FPS}
 }
+
 func (o *openSubtitles) search(ctx context.Context, by string, q url.Values) (osSearchResponse, error) {
 	q.Set("type", "movie")
 	var resp osSearchResponse
@@ -333,7 +360,7 @@ func (o *openSubtitles) search(ctx context.Context, by string, q url.Values) (os
 			qq.Set("order_direction", "desc")
 		}
 		status, data, err := o.request(ctx, http.MethodGet, o.base()+"/subtitles?"+qq.Encode(), nil, false)
-	if err != nil {
+		if err != nil {
 			return resp, err
 		}
 		if status == http.StatusBadRequest || status == http.StatusUnprocessableEntity {
@@ -341,10 +368,10 @@ func (o *openSubtitles) search(ctx context.Context, by string, q url.Values) (os
 			if strict {
 				continue
 			}
-	}
-	if status != http.StatusOK {
+		}
+		if status != http.StatusOK {
 			return resp, fmt.Errorf("opensubtitles search (%s): HTTP %d: %s", by, status, truncate(data))
-	}
+		}
 		resp = osSearchResponse{}
 		if err := json.Unmarshal(data, &resp); err != nil {
 			return resp, fmt.Errorf("opensubtitles search (%s): unreadable response: %w", by, err)
@@ -381,7 +408,7 @@ func (o *openSubtitles) find(ctx context.Context, spec searchSpec, langs []strin
 	var firstErr error
 	add := func(by string, q url.Values, hashSearch bool, year int) {
 		resp, err := o.search(ctx, by, q)
-	if err != nil {
+		if err != nil {
 			slog.Warn("opensubtitles: search failed", "by", by, "error", err)
 			if firstErr == nil {
 				firstErr = err
@@ -415,7 +442,7 @@ func (o *openSubtitles) find(ctx context.Context, spec searchSpec, langs []strin
 		q.Set("moviehash", spec.Hash)
 		add("hash", q, true, 0)
 	}
-	picks := pickBest(merged, langs)
+	picks := pickBest(merged, langs, spec.hint())
 	if len(picks) < len(langs) && spec.Meta.key() == "" && spec.Title != "" {
 		q := base()
 		q.Set("query", spec.Title)
@@ -423,13 +450,13 @@ func (o *openSubtitles) find(ctx context.Context, spec searchSpec, langs []strin
 			q.Set("year", strconv.Itoa(spec.Year))
 		}
 		add("title", q, false, spec.Year)
-		picks = pickBest(merged, langs)
+		picks = pickBest(merged, langs, spec.hint())
 	}
 	if len(picks) == 0 {
 		if firstErr != nil {
-		if p, ok := o.loadPicks(key, 0); ok {
-			return p, nil
-		}
+			if p, ok := o.loadPicks(key, 0); ok {
+				return p, nil
+			}
 			return nil, firstErr
 		}
 		slog.Info("opensubtitles: no usable subtitle", "languages", langs, "candidates", len(merged.Data))
@@ -690,8 +717,12 @@ func (s *StreamService) openSubtitleTracks(ctx context.Context, link string, pro
 	ctx, cancel := context.WithTimeout(ctx, osLookupBudget)
 	defer cancel()
 	spec := searchSpec{Meta: meta}
+	if probe.Video != nil {
+		spec.FPS = probe.Video.FPS
+	}
 	if file, err := s.getFile(link); err == nil {
 		spec.Title, spec.Year = guessTitle(file.DisplayPath())
+		spec.Release = path.Base(file.DisplayPath())
 	}
 	hctx, hcancel := context.WithTimeout(ctx, osHashBudget)
 	if h, err := s.movieHash(hctx, link); err == nil {
@@ -717,7 +748,9 @@ func (s *StreamService) openSubtitleTracks(ctx context.Context, link string, pro
 			Name:  fmt.Sprintf("opensubtitles/%d.srt", p.FileID),
 			Label: lname + " (OpenSubtitles)",
 			Lang:  p.Lang,
-			Fetch: func(ctx context.Context) ([]byte, error) { return o.fetch(ctx, p.FileID) },
+			Fetch: func(ctx context.Context) ([]byte, error) {
+				return o.fetch(ctx, p.FileID)
+			},
 		})
 	}
 	return out
