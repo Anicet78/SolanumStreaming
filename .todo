@@ -1,12 +1,14 @@
 Frontend:
-	☐ Mieux gérer les erreurs
-	✔ Implementer le systeme d'override @done (11/16/2026, 1:56:41 PM)
+	☐ Better error handling
+	✔ Implement override system @done (11/16/2026, 1:56:41 PM)
 	✔ Fix responsive @done (11/26/2026, 2:37:49 PM)
 	☐ Add jwt on stream requests
 	✔ Change request on prod @done (11/26/2026, 5:05:06 PM)
-	☐ Change subtitles look
+	✔ Fix subtitles @done (12/1/2026, 1:01:40 AM)
+	☐ Better screen tier resolver
+	☐ Add informations on collection page (btn to remove from collec, watchbar)
 
 Backend:
 	✔ Fix the stream issues @done (11/4/2026, 4:01:13 PM)
 	✔ Add subtitles to the stream @done (11/19/2026, 2:42:57 PM)
-	☐ Subtitles by default if film language != user language
+	☐ Update last watched and progression when watching a movie
