@@ -36,7 +36,7 @@ images:
   newTag: 6bf312d9f6c7bad740caa6b6344635ec58d73794
 - name: stream
   newName: ghcr.io/anicet78/solanumstreaming-stream
-  newTag: 6bf312d9f6c7bad740caa6b6344635ec58d73794
+  newTag: 9efaf0bb01eac857827d121364c3ed7703267969
 
 configMapGenerator:
 - files:
