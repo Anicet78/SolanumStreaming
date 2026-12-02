@@ -64,13 +64,14 @@ const NO: Support = { supported: false, smooth: false, powerEfficient: false };
 
 function guessTier(): TierName {
   const dpr = window.devicePixelRatio || 1;
-  const longSide = Math.max(screen.width, screen.height) * dpr;
+  const width = screen.width * dpr;
+  const height = screen.height * dpr;
 
-  if (longSide >= 3968) return "dci";
-  if (longSide >= 3500) return "uhd";
-  if (longSide >= 2300) return "qhd";
-  if (longSide >= 1700) return "fhd";
-  if (longSide >= 1100) return "hd";
+  if (width > 3840 || height > 2160) return "dci";
+  if (width > 2560 || height > 1440) return "uhd";
+  if (width > 1920 || height > 1080) return "qhd";
+  if (width > 1280 || height > 720) return "fhd";
+  if (width > 854 || height > 480) return "hd";
   return "sd";
 }
 
