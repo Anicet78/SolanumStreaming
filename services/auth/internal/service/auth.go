@@ -94,6 +94,12 @@ func (s *AuthService) Login(c *echo.Context, username string, password string) (
 	}, nil
 }
 
+func (s *AuthService) Logout(c *echo.Context, cookie *http.Cookie) error {
+	err := RemoveRefreshTokenCookie(c, s.store, cookie)
+
+	return err
+}
+
 func (s *AuthService) Refresh(c *echo.Context, refreshTokenCookie *http.Cookie) (domain.RefreshResponse, error) {
 	found, err := s.store.GetRefreshTokenByHash(c.Request().Context(), refreshTokenCookie.Value)
 	if err != nil {

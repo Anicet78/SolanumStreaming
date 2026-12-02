@@ -47,3 +47,31 @@ func AddNewRefreshTokenCookie(c *echo.Context, s *store.Queries, userID pgtype.U
 	c.SetCookie(cookie)
 	return nil
 }
+
+func RemoveRefreshTokenCookie(c *echo.Context, s *store.Queries, refreshTokenCookie *http.Cookie) error {
+	cookie := &http.Cookie{
+		Name:     "refreshToken",
+		Value:    "",
+		Path:     "/",
+		HttpOnly: true,
+		Secure:   true,
+		SameSite: http.SameSiteStrictMode,
+		MaxAge:   -1,
+		Expires:  time.Unix(0, 0),
+	}
+
+	_, err := s.SetRefreshTokenRevoked(c.Request().Context(), store.SetRefreshTokenRevokedParams{
+		TokenHash: refreshTokenCookie.Value,
+		RevokedAt: pgtype.Timestamptz{
+			Time:  time.Now().UTC(),
+			Valid: true,
+		},
+	})
+	if err != nil {
+		return err
+	}
+
+	c.SetCookie(cookie)
+
+	return nil
+}

@@ -9,6 +9,12 @@ export const updateProfileAction = action(
   }
 );
 
+export const logoutAction = action(
+  async () => {
+    return usersApi.logout();
+  }
+);
+
 const LANGS: Record<Languages, { flag: string; label: string }> = {
   "fr-FR": { flag: "🇫🇷", label: "Français" },
   "en-US": { flag: "🇬🇧", label: "English" },
@@ -24,8 +30,10 @@ const Sidebar = () => {
   const auth = useAuthContext();
 
   const updateProfile = useAction(updateProfileAction);
-  const submission = useSubmission(updateProfileAction);
+  const updateProfileSubmission = useSubmission(updateProfileAction);
+  const logout = useAction(logoutAction);
   const [languageMenuOpen, setLanguageMenuOpen] = createSignal(false);
+  const [userMenuOpen, setUserMenuOpen] = createSignal(false);
 
   const handleSetLang = async (lang: Languages) => {
     const user = auth.user();
@@ -33,6 +41,12 @@ const Sidebar = () => {
     await updateProfile(user.username, lang);
     auth.updateUser({ lang });
   };
+
+  const handleLogout = async () => {
+    await logout();
+    setLanguageMenuOpen(false);
+    auth.logout()
+  }
 
   return (
     <aside class="relative z-1 h-full w-62 overflow-y-auto overscroll-contain border-r border-line-soft bg-[rgb(10_17_24/98%)] px-4.5 py-7 max-lg:w-[min(84vw,18.75rem)]">
@@ -46,13 +60,29 @@ const Sidebar = () => {
                 <small class="mt-0.5 block text-[0.56rem] font-bold tracking-[0.22em] text-brand">STREAMING</small>
               </div>
             </div>
-            <div class="mb-3 flex items-center gap-2 rounded-[0.5625rem] border border-line px-2.5 py-[0.5625rem] text-[0.83rem] text-fog">
-              <span class="size-[0.4375rem] shrink-0 rounded-[50%] bg-brand shadow-[0_0_0.625rem_var(--color-brand)]" /><span class="min-w-0 break-words">{user().username}</span>
-            </div>
+              <button
+                class="w-full cursor-pointer rounded-[0.5625rem] border border-line-strong bg-transparent px-2.5 py-[0.5625rem] text-left text-[0.82rem] text-fog hover:border-brand pointer-coarse:py-3"
+                aria-expanded={userMenuOpen()}
+                onClick={() => setUserMenuOpen((open) => !open)}
+              >
+                <span class="size-[0.4375rem] shrink-0 rounded-[50%] bg-brand shadow-[0_0_0.625rem_var(--color-brand)]" /><span class="min-w-0 break-words">{user().username}</span>
+              </button>
+
+            <Show when={userMenuOpen()}>
+              <ul class="relative z-2 mt-1.5 grid gap-[0.1875rem] rounded-[0.5625rem] border border-line-strong bg-surface p-[0.3125rem] shadow-[0_0.75rem_1.5rem_rgb(0_0_0/28%)]">
+                <button
+                  type="button"
+                  class="w-full cursor-pointer rounded-md border-0 px-2.5 py-[0.5625rem] text-left hover:bg-surface-hover hover:text-brand pointer-coarse:py-3"
+                  onClick={handleLogout}
+                >
+                  Log out
+                </button>
+              </ul>
+            </Show>
 
             <button
-              class="w-full cursor-pointer rounded-[0.5625rem] border border-line-strong bg-transparent px-2.5 py-[0.5625rem] text-left text-[0.82rem] text-fog hover:border-brand pointer-coarse:py-3"
-              disabled={submission.pending}
+              class="mt-3 w-full cursor-pointer rounded-[0.5625rem] border border-line-strong bg-transparent px-2.5 py-[0.5625rem] text-left text-[0.82rem] text-fog hover:border-brand pointer-coarse:py-3"
+              disabled={updateProfileSubmission.pending}
               aria-expanded={languageMenuOpen()}
               onClick={() => setLanguageMenuOpen((open) => !open)}
             >

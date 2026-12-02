@@ -24,6 +24,7 @@ func (h *AuthHandler) RegisterRoutes(e *echo.Echo) {
 	public := e.Group("")
 	public.POST("/register", h.register)
 	public.POST("/login", h.login)
+	public.GET("/logout", h.logout)
 	public.GET("/refresh", h.refresh)
 
 	private := e.Group("")
@@ -72,6 +73,21 @@ func (h *AuthHandler) login(c *echo.Context) error {
 	service.AddLangCookie(c, res.Language)
 
 	return response.OK(c, res)
+}
+
+func (h *AuthHandler) logout(c *echo.Context) error {
+	cookie, err := c.Cookie("refreshToken")
+	if err != nil {
+		return response.Unauthorized(c, "no refresh token")
+	}
+
+	err = h.service.Logout(c, cookie)
+	if err != nil {
+		slog.Error("Log into account failed", "error", err)
+		return response.InternalServerError(c, "internal server error")
+	}
+
+	return response.NoContent(c)
 }
 
 func (h *AuthHandler) refresh(c *echo.Context) error {
