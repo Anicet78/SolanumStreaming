@@ -135,6 +135,21 @@ func (s *MovieService) SearchTorrent(ctx context.Context, userId pgtype.UUID, mo
 		return domain.CollectionMovie{}, domain.ErrJackettRequestFailed
 	}
 
+	if len(torznabResponse.Results) == 0 {
+		res, err = jackett.New().
+		SetHeader("Accept", "application/rss+xml, application/xml").
+		SetQueryParam("apikey", "apikey").
+		SetQueryParam("q", TMDBResult.Title).
+		SetQueryParam("year", TMDBResult.ReleaseDate[0:4]).
+		SetResult(&torznabResponse).
+		Get("/indexers/all/results/torznab")
+		if err != nil {
+			return domain.CollectionMovie{}, err
+		} else if res.IsSuccess() == false {
+			return domain.CollectionMovie{}, domain.ErrJackettRequestFailed
+		}
+	}
+
 	jackett.PrintResponse(torznabResponse)
 
 	profile, err := jackett.ParseClientProfile(clientCaps)
