@@ -66,7 +66,6 @@ import (
 	return score
 } */
 
-
 var (
 	reTitleTags = regexp.MustCompile(`(?i)\b(1080[pi]?|720p?|2160p?|4k|dci|bluray|blu-ray|webrip|web[-. ]?dl|hdtv|dvdrip|dvdscr|bdrip|brrip|hdrip|hdlight|remux|x264|x265|h\.?264|h\.?265|hevc|avc|av1|aac|dts|ac3|mp3|atmos|truehd|hdr10?|dolby|french|truefrench|english|vostfr|vff|vfq|vf2|vfi|multi|proper|repack|extended|theatrical|directors?[ .]cut)\b`)
 	reYear      = regexp.MustCompile(`\b(19|20)\d{2}\b`)
