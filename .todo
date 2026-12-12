@@ -12,4 +12,5 @@ Backend:
 	✔ Fix the stream issues @done (11/4/2026, 4:01:13 PM)
 	✔ Add subtitles to the stream @done (11/19/2026, 2:42:57 PM)
 	☐ Update last watched and progression when watching a movie
-	☐ Debug only YTS movies
+	☐ Use alternative title in movie search
+	✔ See about omdb integration in Jackett @done (12/12/2026, 11:02:01 PM)

@@ -121,6 +121,7 @@ func titleScore(torrentTitle string, target tmdb.Movie) int {
 	if torrentNorm == "" {
 		return 0
 	}
+
 	if torrentNorm != normalize(target.Title) && torrentNorm != normalize(target.OriginalTitle) {
 		return 0
 	}
