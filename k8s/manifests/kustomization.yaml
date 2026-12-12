@@ -24,19 +24,19 @@ resources:
 images:
 - name: auth
   newName: ghcr.io/anicet78/solanumstreaming-auth
-  newTag: 6bf312d9f6c7bad740caa6b6344635ec58d73794
+  newTag: 26b3948bf6b93a7edb9a05f3634961e1c0df9316
 - name: frontend
   newName: ghcr.io/anicet78/solanumstreaming-frontend
-  newTag: 6bf312d9f6c7bad740caa6b6344635ec58d73794
+  newTag: 26b3948bf6b93a7edb9a05f3634961e1c0df9316
 - name: migrate
   newName: ghcr.io/anicet78/solanumstreaming-migrate
   newTag: 6bf312d9f6c7bad740caa6b6344635ec58d73794
 - name: movies
   newName: ghcr.io/anicet78/solanumstreaming-movies
-  newTag: 6bf312d9f6c7bad740caa6b6344635ec58d73794
+  newTag: 26b3948bf6b93a7edb9a05f3634961e1c0df9316
 - name: stream
   newName: ghcr.io/anicet78/solanumstreaming-stream
-  newTag: 9efaf0bb01eac857827d121364c3ed7703267969
+  newTag: 26b3948bf6b93a7edb9a05f3634961e1c0df9316
 
 configMapGenerator:
 - files:
