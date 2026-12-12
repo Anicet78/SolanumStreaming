@@ -1,5 +1,6 @@
 import { createResource, For, Show } from "solid-js"
 import MovieCard from "./components/MovieCard"
+import EmptyState from "./components/EmptyState"
 import MovieGrid from "./components/MovieGrid"
 import Page from "./components/Page"
 import PageHeading from "./components/PageHeading"
@@ -42,10 +43,7 @@ const Search = () => {
         </Show>
 
         <Show when={results.error || (results() && results()?.total_results == 0)}>
-          <div class="rounded-2xl border border-dashed border-line-strong px-6 py-18 text-center text-dim">
-            <strong>Nothing found</strong><br />
-            <span>{results.error?.message ?? "No result has been found"}</span>
-          </div>
+          <EmptyState title="Nothing found" message={results.error?.message ?? "No result has been found"} />
         </Show>
 
         <Show when={!results.loading && !results.error}>

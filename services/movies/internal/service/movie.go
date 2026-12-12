@@ -125,7 +125,7 @@ func (s *MovieService) SearchTorrent(ctx context.Context, userId pgtype.UUID, mo
 		SetHeader("Accept", "application/rss+xml, application/xml").
 		SetQueryParam("apikey", "apikey").
 		SetQueryParam("t", "movie").
-		SetQueryParam("imdbid", TMDBResult.IMDbID).
+		SetQueryParam("q", TMDBResult.Title).
 		SetQueryParam("year", TMDBResult.ReleaseDate[0:4]).
 		SetResult(&torznabResponse).
 		Get("/indexers/all/results/torznab")
@@ -142,9 +142,26 @@ func (s *MovieService) SearchTorrent(ctx context.Context, userId pgtype.UUID, mo
 		profile = nil
 	}
 
-	bestResult, err := jackett.FindBestResult(&torznabResponse, TMDBResult, profile)
+	bestResult, err := jackett.FindBestResult(&torznabResponse, TMDBResult, profile, false)
 	if err != nil {
-		return domain.CollectionMovie{}, err
+		res, err = jackett.New().
+			SetHeader("Accept", "application/rss+xml, application/xml").
+			SetQueryParam("apikey", "apikey").
+			SetQueryParam("t", "movie").
+			SetQueryParam("imdbid", TMDBResult.IMDbID).
+			SetQueryParam("year", TMDBResult.ReleaseDate[0:4]).
+			SetResult(&torznabResponse).
+			Get("/indexers/all/results/torznab")
+		if err != nil {
+			return domain.CollectionMovie{}, err
+		} else if res.IsSuccess() == false {
+			return domain.CollectionMovie{}, domain.ErrJackettRequestFailed
+		}
+		jackett.PrintResponse(torznabResponse)
+		bestResult, err = jackett.FindBestResult(&torznabResponse, TMDBResult, profile, true)
+		if err != nil {
+			return domain.CollectionMovie{}, err
+		}
 	}
 
 	jackett.PrintResult(bestResult.Torrent, 0)

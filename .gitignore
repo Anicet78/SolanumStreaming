@@ -8,8 +8,9 @@ node_modules/
 # Jackett
 jackett/DataProtection
 jackett/log*.txt
+jackett/ServerConfig.json
 *.bak
-updater.txt.*
+updater.txt*
 
 # OpenSubtitles
 cache/

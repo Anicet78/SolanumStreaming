@@ -42,3 +42,6 @@ configMapGenerator:
 - files:
   - postgres/init.sh
   name: postgres-init
+- files:
+  - 10-omdb-key.sh=jackett/set_omdb_key.sh
+  name: jackett-init

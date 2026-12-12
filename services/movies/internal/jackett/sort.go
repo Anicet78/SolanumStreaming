@@ -84,29 +84,34 @@ func infoScore(torrent Result) int {
 	return score
 }
 
-func getScore(currentTorrent TorrentScore, bestTorrent *TorrentScore, target tmdb.Movie, profile *ClientProfile) {
+func getScore(currentTorrent TorrentScore, bestTorrent *TorrentScore, target tmdb.Movie, profile *ClientProfile, idSearch bool) {
 	fmt.Printf("%s> ", currentTorrent.Torrent.Title)
 
 	infoScore := infoScore(currentTorrent.Torrent)
 	fmt.Printf("INFO: %d | ", infoScore)
 
-	titleScore := titleScore(currentTorrent.Torrent.Title, target)
-	fmt.Printf("TITLE: %d | ", titleScore)
+	var titleScoreVal int
+	if idSearch {
+		titleScoreVal = 100
+	} else {
+		titleScoreVal = titleScore(currentTorrent.Torrent.Title, target)
+	}
+	fmt.Printf("TITLE: %d | ", titleScoreVal)
 
 	qualityScore := qualityScore(currentTorrent.Torrent.Title, profile)
 	fmt.Printf("QUALITY: %d\n", qualityScore)
 
 	currentTorrent.InfoScore = infoScore
-	currentTorrent.TitleScore = titleScore
+	currentTorrent.TitleScore = titleScoreVal
 	currentTorrent.QualityScore = qualityScore
-	currentTorrent.Score = infoScore + titleScore + qualityScore
+	currentTorrent.Score = infoScore + titleScoreVal + qualityScore
 
 	if currentTorrent.Score > bestTorrent.Score {
 		*bestTorrent = currentTorrent
 	}
 }
 
-func FindBestResult(resp *TorznabResponse, target tmdb.Movie, profile *ClientProfile) (TorrentScore, error) {
+func FindBestResult(resp *TorznabResponse, target tmdb.Movie, profile *ClientProfile, idSearch bool) (TorrentScore, error) {
 	if len(resp.Results) > 150 {
 		resp.Results = resp.Results[:150]
 	}
@@ -123,7 +128,7 @@ func FindBestResult(resp *TorznabResponse, target tmdb.Movie, profile *ClientPro
 	}
 
 	if len(resp.Results) == 1 {
-		getScore(bestTorrent, &bestTorrent, target, profile)
+		getScore(bestTorrent, &bestTorrent, target, profile, idSearch)
 
 		if bestTorrent.Score < 150 {
 			return TorrentScore{}, ErrNoTorrentFound
@@ -139,16 +144,16 @@ func FindBestResult(resp *TorznabResponse, target tmdb.Movie, profile *ClientPro
 			TitleScore:   0,
 			QualityScore: 0,
 			Score:        0,
-		}, &bestTorrent, target, profile)
+		}, &bestTorrent, target, profile, idSearch)
 
 		if bestTorrent.Score == 300 || (bestTorrent.InfoScore >= 95 && bestTorrent.TitleScore == 100 && bestTorrent.QualityScore >= 95) {
 			break
 		}
 	}
 
-	if bestTorrent.Score < 150 {
-		return TorrentScore{}, ErrNoTorrentFound
-	}
+	// if bestTorrent.Score < 150 {
+	// 	return TorrentScore{}, ErrNoTorrentFound
+	// }
 
 	if bestTorrent.TitleScore == 0 || bestTorrent.InfoScore == 0 || bestTorrent.QualityScore == 0 {
 		return TorrentScore{}, ErrNoTorrentFound

@@ -15,7 +15,7 @@
     "id": "lasterror",
     "type": "hiddendata",
     "name": "LastError",
-    "value": null
+    "value": "Exception (torrentdownloads): Challenge detected but FlareSolverr is not configured: Challenge detected but FlareSolverr is not configured"
   },
   {
     "id": "primarydownloadlink",
