@@ -96,7 +96,7 @@ func getScore(currentTorrent TorrentScore, bestTorrent *TorrentScore, target tmd
 	} else {
 		titleScoreVal = titleScore(currentTorrent.Torrent.Title, target)
 	}
-	fmt.Printf("TITLE: %d | ", titleScore)
+	fmt.Printf("TITLE: %d | ", titleScoreVal)
 
 	qualityScore := qualityScore(currentTorrent.Torrent.Title, profile)
 	fmt.Printf("QUALITY: %d\n", qualityScore)
