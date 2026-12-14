@@ -96,7 +96,7 @@ func PrintResult(r Result, index int) {
 	}
 }
 
-func PrintResponse(resp TorznabResponse) {
+func PrintResponse(resp []Result) {
 	sep := strings.Repeat("─", 72)
 	bold := func(s string) string { return "\033[1m" + s + "\033[0m" }
 	dim := func(s string) string { return "\033[2m" + s + "\033[0m" }
@@ -104,12 +104,12 @@ func PrintResponse(resp TorznabResponse) {
 	// Header
 	fmt.Printf("\n%s\n", sep)
 	fmt.Printf("  %s\n",
-		bold(fmt.Sprintf("%d results", len(resp.Results))),
+		bold(fmt.Sprintf("%d results", len(resp))),
 	)
 	fmt.Printf("%s\n\n", sep)
 
 	// Results
-	for i, r := range resp.Results {
+	for i, r := range resp {
 		PrintResult(r, i)
 		fmt.Printf("       %s\n", dim(sep))
 	}

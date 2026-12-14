@@ -111,23 +111,23 @@ func getScore(currentTorrent TorrentScore, bestTorrent *TorrentScore, target tmd
 	}
 }
 
-func FindBestResult(resp *TorznabResponse, target tmdb.Movie, profile *ClientProfile, idSearch bool) (TorrentScore, error) {
-	if len(resp.Results) > 150 {
-		resp.Results = resp.Results[:150]
+func FindBestResult(resp []Result, target tmdb.Movie, profile *ClientProfile, idSearch bool) (TorrentScore, error) {
+	if len(resp) > 150 {
+		resp = resp[:150]
 	}
 
-	if len(resp.Results) == 0 {
+	if len(resp) == 0 {
 		return TorrentScore{}, ErrNoTorrentFound
 	}
 
 	bestTorrent := TorrentScore{
-		Torrent:      resp.Results[0],
+		Torrent:      resp[0],
 		InfoScore:    0,
 		TitleScore:   0,
 		QualityScore: 0,
 	}
 
-	if len(resp.Results) == 1 {
+	if len(resp) == 1 {
 		getScore(bestTorrent, &bestTorrent, target, profile, idSearch)
 
 		if bestTorrent.Score < 150 {
@@ -137,7 +137,7 @@ func FindBestResult(resp *TorznabResponse, target tmdb.Movie, profile *ClientPro
 		return bestTorrent, nil
 	}
 
-	for _, r := range resp.Results {
+	for _, r := range resp {
 		getScore(TorrentScore{
 			Torrent:      r,
 			InfoScore:    0,

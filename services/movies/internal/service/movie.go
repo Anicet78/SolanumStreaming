@@ -120,48 +120,43 @@ func (s *MovieService) SearchTorrent(ctx context.Context, userId pgtype.UUID, mo
 		return domain.CollectionMovie{}, domain.ErrTMDBRequestFailed
 	}
 
-	var torznabResponse jackett.TorznabResponse
-	res, err = jackett.New().
+	var torznabResponseID jackett.TorznabResponse
+	resID, errID := jackett.New().
+		SetHeader("Accept", "application/rss+xml, application/xml").
+		SetQueryParam("apikey", "apikey").
+		SetQueryParam("t", "movie").
+		SetQueryParam("imdbid", TMDBResult.IMDbID).
+		SetQueryParam("year", TMDBResult.ReleaseDate[0:4]).
+		SetResult(&torznabResponseID).
+		Get("/indexers/all/results/torznab")
+
+	var torznabResponseTitle jackett.TorznabResponse
+	resTitle, errTitle := jackett.New().
 		SetHeader("Accept", "application/rss+xml, application/xml").
 		SetQueryParam("apikey", "apikey").
 		SetQueryParam("t", "movie").
 		SetQueryParam("q", TMDBResult.Title).
 		SetQueryParam("year", TMDBResult.ReleaseDate[0:4]).
-		SetResult(&torznabResponse).
+		SetResult(&torznabResponseTitle).
 		Get("/indexers/all/results/torznab")
-	if err != nil {
-		return domain.CollectionMovie{}, err
-	} else if res.IsSuccess() == false {
+
+	if ((errID != nil && errTitle != nil) || (resID != nil && resID.IsSuccess() == false) || (resTitle != nil && resTitle.IsSuccess() == false)) {
 		return domain.CollectionMovie{}, domain.ErrJackettRequestFailed
 	}
 
-	jackett.PrintResponse(torznabResponse)
+	jackett.PrintResponse(torznabResponseID.Results)
+	jackett.PrintResponse(torznabResponseTitle.Results)
+
+	torznabResponse := append(torznabResponseID.Results, torznabResponseTitle.Results...)
 
 	profile, err := jackett.ParseClientProfile(clientCaps)
 	if err != nil {
 		profile = nil
 	}
 
-	bestResult, err := jackett.FindBestResult(&torznabResponse, TMDBResult, profile, false)
+	bestResult, err := jackett.FindBestResult(torznabResponse, TMDBResult, profile, false)
 	if err != nil {
-		res, err = jackett.New().
-			SetHeader("Accept", "application/rss+xml, application/xml").
-			SetQueryParam("apikey", "apikey").
-			SetQueryParam("t", "movie").
-			SetQueryParam("imdbid", TMDBResult.IMDbID).
-			SetQueryParam("year", TMDBResult.ReleaseDate[0:4]).
-			SetResult(&torznabResponse).
-			Get("/indexers/all/results/torznab")
-		if err != nil {
-			return domain.CollectionMovie{}, err
-		} else if res.IsSuccess() == false {
-			return domain.CollectionMovie{}, domain.ErrJackettRequestFailed
-		}
-		jackett.PrintResponse(torznabResponse)
-		bestResult, err = jackett.FindBestResult(&torznabResponse, TMDBResult, profile, true)
-		if err != nil {
-			return domain.CollectionMovie{}, err
-		}
+		return domain.CollectionMovie{}, err
 	}
 
 	jackett.PrintResult(bestResult.Torrent, 0)
