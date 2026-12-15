@@ -14,3 +14,6 @@ Backend:
 	☐ Update last watched and progression when watching a movie
 	☐ Use alternative title in movie search
 	✔ See about omdb integration in Jackett @done (12/12/2026, 11:02:01 PM)
+	☐ Free memory
+	☐ Fix slow loading
+	☐ Fix torrent not loading
